@@ -1,4 +1,4 @@
-"""Improved RAG pipeline solving follow-up retrieval (see improvement.md):
+"""Improved RAG pipeline solving follow-up retrieval (see docs/improvement.md):
 - History-aware query rewriting for follow-up questions.
 """
 import hashlib

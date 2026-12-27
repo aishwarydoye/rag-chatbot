@@ -72,24 +72,24 @@ Environment variables (configured in `.env`): `GROQ_API_KEY` (required), `GEMINI
 Run the 12-question evaluation suite (covering single-document questions, follow-up questions, multi-section questions, and out-of-scope questions):
 
 ```bash
-python test_questions.py before   # baseline pipeline (rag.py) -> results_before.md
-python test_questions.py after    # improved pipeline (rag_improved.py) -> results_after.md
+python test_questions.py before   # baseline pipeline (rag.py) -> docs/results_before.md
+python test_questions.py after    # improved pipeline (rag_improved.py) -> docs/results_after.md
 ```
 
-* **Baseline results:** [results_before.md](results_before.md)
-* **After-improvement results:** [results_after.md](results_after.md)
-* **Improvement note (implemented + 2 suggested future improvements):** [improvement.md](improvement.md)
+* **Baseline results:** [docs/results_before.md](docs/results_before.md)
+* **After-improvement results:** [docs/results_after.md](docs/results_after.md)
+* **Improvement note (implemented + 2 suggested future improvements):** [docs/improvement.md](docs/improvement.md)
 
 ## Example Conversations (Screenshots)
 
 1. **In-Document + Follow-Up Question** (`02_deep_learning.pdf`):  
-   ![In-document and follow-up question](screenshots/01_followup_learning_rate.png)
+   ![In-document and follow-up question](docs/screenshots/01_followup_learning_rate.png)
 2. **Multi-Section Question** (`04_model_evaluation.pdf`):  
-   ![Multi-section overfitting question](screenshots/02_multi_section_overfitting.png)
+   ![Multi-section overfitting question](docs/screenshots/02_multi_section_overfitting.png)
 3. **Multi-Section RAG Question** (`03_llm_and_rag.pdf`):  
-   ![Embeddings and chunking question](screenshots/03_multi_section_embeddings_chunking.png)
+   ![Embeddings and chunking question](docs/screenshots/03_multi_section_embeddings_chunking.png)
 4. **Out-of-Scope Question (No Hallucination)**:  
-   ![Out-of-scope refusal](screenshots/04_out_of_scope_random_forest.png)
+   ![Out-of-scope refusal](docs/screenshots/04_out_of_scope_random_forest.png)
 
 ## Assumptions and limitations
 

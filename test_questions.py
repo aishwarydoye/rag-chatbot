@@ -1,6 +1,7 @@
 """Runs test questions (including follow-ups) and saves answers with retrieved chunks."""
 import sys
 import time
+from pathlib import Path
 
 import rag
 import rag_improved
@@ -49,6 +50,7 @@ for number, (kind, question) in enumerate(QUESTIONS, start=1):
     print(f"Done {number}/{len(QUESTIONS)}")
     time.sleep(5)  # stay within free tier rate limits
 
-with open(f"results_{label}.md", "w", encoding="utf-8") as file:
-    file.write("\n".join(lines))
-print(f"Saved results_{label}.md")
+output_path = Path(__file__).parent / "docs" / f"results_{label}.md"
+output_path.parent.mkdir(exist_ok=True)
+output_path.write_text("\n".join(lines), encoding="utf-8")
+print(f"Saved {output_path}")
