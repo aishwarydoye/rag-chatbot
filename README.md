@@ -1,20 +1,22 @@
 # AI/ML Document Chatbot (RAG)
 
-A chatbot that answers questions from documents, shows its sources and says when the information is not available.
+A document-based RAG chatbot that answers questions from PDF/TXT study notes, rewrites follow-up questions using recent chat history, cites its sources, and clearly states when the available information is insufficient.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A[PDF documents] --> B[Extract text with pypdf]
+    A[PDF / TXT documents] --> B[Extract text with pypdf]
     B --> C[LangChain text splitter]
     C --> D[Gemini embeddings]
-    D --> E[(Chroma)]
-    Q[User question] --> F[Question embedding]
+    D --> E[(Chroma on disk)]
+    Q[User question] --> R[Rewrite follow-up with chat history]
+    H0[Recent chat history] --> R
+    R --> F[Question embedding]
     F --> E
     E --> G[Top 4 chunks]
     G --> H[Groq LLM]
-    Q --> H
+    R --> H
     H --> I[Answer with sources]
 ```
 
@@ -22,22 +24,25 @@ flowchart TD
 
 | Component | Choice | Role in Pipeline | Key Reason | Alternatives & Trade-offs |
 |---|---|---|---|---|
-| **LLM** | **Groq (`openai/gpt-oss-20b`)** via `langchain-groq` | Generates grounded answers and source citations | Ultra-fast LPU inference (~2–3 s) with a generous free tier and explicit timeout/retry handling (`timeout=30, max_retries=2`) | **Gemini Flash** (can hit high-demand `503` spikes), **OpenAI API** (paid), **Ollama** (requires local GPU/RAM unavailable on free cloud tiers) |
-| **Embeddings** | **Google Gemini (`gemini-embedding-001`)** via `langchain-google-genai` | Converts document chunks and user queries into 3072-D vectors | Groq has no native embeddings API; Gemini embeddings run over HTTPS with zero local RAM/CPU model footprint | **`sentence-transformers`** (requires downloading/loading PyTorch models in memory, exceeding Render's 512 MB free-tier RAM), **OpenAI Embeddings** (paid) |
+| **LLM** | **Groq (`openai/gpt-oss-20b`)** via `langchain-groq` | Rewrites follow-up queries and generates grounded answers with source citations | `openai/gpt-oss-20b` is an open-weight 20B OpenAI model hosted on Groq LPUs: fast (~2–3 s answers), free-tier friendly, and strong at following RAG prompt rules and citing sources accurately without the latency/cost of larger models | **Gemini Flash** (can hit high-demand `503` spikes), **OpenAI API** (paid), **Ollama** (requires local GPU/RAM unavailable on free cloud tiers) |
+| **Embeddings** | **Google Gemini (`gemini-embedding-001`)** via `langchain-google-genai` | Converts document chunks and user queries into 3072-D vectors | Groq has no native embeddings API; `gemini-embedding-001` is Google's dedicated embedding model with high semantic accuracy on technical/ML concepts, free-tier API access, and zero local RAM/CPU model footprint | **`sentence-transformers`** (requires downloading/loading PyTorch models in memory, exceeding Render's 512 MB free-tier RAM), **OpenAI Embeddings** (paid) |
 | **PDF & Text Parsing** | **`pypdf` + `RecursiveCharacterTextSplitter`** | Extracts page-level text (`source`, `page` metadata) and splits into chunks | Recursive splitting (`chunk_size=500`, `chunk_overlap=100`) breaks on paragraphs/sentences instead of cutting mid-word, preserving context across boundaries | **Fixed `CharacterTextSplitter`** (cuts sentences in half), **OCR (`pytesseract` / `unstructured`)** (heavier system dependencies, needed only for scanned PDFs) |
-| **Vector Store** | **Chroma (in-memory)** via `langchain-chroma` | Stores chunk embeddings and runs top-`k` (`k=4`) similarity search | Configured with `hnsw:space: cosine` and per-index UUID collection names (`docs-{uuid}`), needing no external DB server and fitting ephemeral cloud instances | **FAISS** (fast but lower-level metadata filtering), **Pinecone / Qdrant / pgvector** (persistent across restarts, but adds external service setup) |
+| **Vector Store** | **Chroma (disk-persisted)** via `langchain-chroma` | Stores chunk embeddings on disk in `chroma_db/` and runs top-`k` (`k=4`) similarity search | Persists embeddings locally across restarts with zero external DB server setup so unchanged documents are not re-embedded | **FAISS** (fast but lower-level metadata filtering), **Pinecone / Qdrant / pgvector** (persistent across cloud restarts, but adds external service setup) |
 | **Orchestration** | **LangChain (`langchain-core`, LCEL)** | Composes `PROMPT \| ChatGroq \| StrOutputParser` | Clean declarative pipeline that makes swapping LLM, embedding, or vector store providers a one-line change | **Raw `groq` + `google-genai` SDKs** (fewer dependencies, but more boilerplate for document metadata and vector store wiring) |
 | **Interface** | **Streamlit** | Chat UI, sidebar file uploader (`PDF`/`TXT`), and retrieved-chunk inspector | Rapid UI with `st.chat_message`, `st.session_state` chat history, and `@st.cache_resource(max_entries=5)` to avoid re-embedding documents on every question | **Gradio** (similar speed, less customizable chat/expander layout), **FastAPI + React** (full control, much more code) |
 | **Config** | **`python-dotenv`** | Loads `.env` overrides (`GROQ_API_KEY`, `GEMINI_API_KEY`, `CHAT_MODEL`, `EMBED_MODEL`) | Keeps secrets and model IDs separate from code while working seamlessly with cloud environment variables | **Hardcoded values / `st.secrets` only** (less portable outside Streamlit Cloud) |
 
-### Why hybrid Groq + Gemini?
-Groq's LPU hardware is dedicated to ultra-low-latency LLM inference and does not provide a native text-embedding endpoint. Pairing **Groq (`openai/gpt-oss-20b`)** for generation with **Gemini (`gemini-embedding-001`)** for embeddings keeps both inference and embedding fast, free-tier friendly, and lightweight enough to run inside a 512 MB cloud container without hosting local ML models.
+### Why hybrid Groq + Gemini (`openai/gpt-oss-20b` + `gemini-embedding-001`)?
+- **Why `openai/gpt-oss-20b` on Groq:** A 20B-parameter model hits the sweet spot for RAG — smart enough to extract exact facts, follow strict "reply `not_found` if missing" rules, and list page sources reliably, while small enough to run at high speed on Groq's free tier.
+- **Why `gemini-embedding-001`:** Groq only runs chat/generation models and does not offer an embeddings endpoint. Google's `gemini-embedding-001` provides strong semantic search quality over HTTPS with a free tier, avoiding heavy local embedding models in memory.
 
 ## Setup
 
 Needs Python 3.10 or newer, a Groq API key, and a Gemini API key (for embeddings) from Google AI Studio.
 
 ```bash
+python -m venv .venv
+.venv\Scripts\Activate.ps1                # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env                    # then set GROQ_API_KEY and GEMINI_API_KEY in .env
 streamlit run app.py
@@ -47,44 +52,50 @@ Environment variables (configured in `.env`): `GROQ_API_KEY` (required), `GEMINI
 
 ## Deploy (Render)
 
-This project includes a [render.yaml](render.yaml) Blueprint configured for a Render Python Web Service.
-
-### Option 1: Deploy with Blueprint (`render.yaml`)
-1. Push this repository to GitHub (make sure `.env` and `.venv/` are not pushed — they are already in `.gitignore`).
-2. Log in to the [Render Dashboard](https://dashboard.render.com/), click **New** → **Blueprint**, and connect your GitHub repository.
-3. Render detects `render.yaml` automatically. Enter your secret values when prompted:
-   - `GROQ_API_KEY`
-   - `GEMINI_API_KEY`
-4. Click **Apply** to build and launch the service.
-
-### Option 2: Manual Web Service on Render
-1. In the Render Dashboard, click **New** → **Web Service** and select your GitHub repository.
-2. Set the service configuration:
+1. Push this repository to GitHub (`.env`, `.venv/`, and `chroma_db/` are already excluded by `.gitignore`).
+2. In the [Render Dashboard](https://dashboard.render.com/), click **New** → **Web Service** and select your GitHub repository.
+3. Set the service configuration:
    - **Runtime:** `Python 3`
    - **Build Command:** `pip install -r requirements.txt`
    - **Start Command:** `streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true`
-3. Under **Environment**, add:
+4. Under **Environment**, add:
    - `GROQ_API_KEY` = `your-groq-key`
    - `GEMINI_API_KEY` = `your-gemini-key`
    - `CHAT_MODEL` = `openai/gpt-oss-20b`
    - `EMBED_MODEL` = `gemini-embedding-001`
-4. Click **Create Web Service**.
+5. Click **Create Web Service**.
 
-> **Note:** On Render's free tier, services spin down after inactivity (causing a brief cold start on the next request), and the in-memory Chroma index rebuilds automatically on restart.
+> **Note (simple explanation):** On Render's free plan, if nobody opens your app for ~15 minutes, Render puts the server to sleep to save resources. The next time someone visits, it takes ~30–60 seconds to wake back up, and because Render's free-tier disk resets when a service restarts, the app automatically re-reads and re-embeds the PDFs in `data/` when it wakes up (locally, `chroma_db/` stays saved on disk so restarts are instant).
 
-## Testing
+## Testing & Improvements
+
+Run the 12-question evaluation suite (covering single-document questions, follow-up questions, multi-section questions, and out-of-scope questions):
 
 ```bash
-python test_questions.py before
+python test_questions.py before   # baseline pipeline (rag.py) -> results_before.md
+python test_questions.py after    # improved pipeline (rag_improved.py) -> results_after.md
 ```
 
-Saves the answers to 8 questions in `results_before.md`.
+* **Baseline results:** [results_before.md](results_before.md)
+* **After-improvement results:** [results_after.md](results_after.md)
+* **Improvement note (implemented + 2 suggested future improvements):** [improvement.md](improvement.md)
+
+## Example Conversations (Screenshots)
+
+1. **In-Document + Follow-Up Question** (`02_deep_learning.pdf`):  
+   ![In-document and follow-up question](screenshots/01_followup_learning_rate.png)
+2. **Multi-Section Question** (`04_model_evaluation.pdf`):  
+   ![Multi-section overfitting question](screenshots/02_multi_section_overfitting.png)
+3. **Multi-Section RAG Question** (`03_llm_and_rag.pdf`):  
+   ![Embeddings and chunking question](screenshots/03_multi_section_embeddings_chunking.png)
+4. **Out-of-Scope Question (No Hallucination)**:  
+   ![Out-of-scope refusal](screenshots/04_out_of_scope_random_forest.png)
 
 ## Assumptions and limitations
 
 - The documents in `data/` are sample study notes.
-- The index is rebuilt in memory when the app restarts.
+- Local embeddings are saved to `chroma_db/`, while Render free-tier restarts rebuild the index from `data/`.
 - Scanned PDFs (images of text) are not supported.
-- Each question is answered on its own; earlier chat messages are not used.
+- Follow-up questions are rewritten using the last 3 chat turns (`rag_improved.py`).
 - Free tier rate limits apply.
 - Uploaded text is sent to the Groq and Gemini APIs, so do not upload private documents.

@@ -1,7 +1,7 @@
 """Basic RAG pipeline with LangChain: load -> split -> embed -> store -> retrieve -> answer."""
+import hashlib
 import io
 import os
-import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -19,18 +19,27 @@ load_dotenv(override=True)
 CHAT_MODEL = os.getenv("CHAT_MODEL") or "openai/gpt-oss-20b"
 EMBED_MODEL = os.getenv("EMBED_MODEL") or "gemini-embedding-001"
 DATA_DIR = Path(__file__).parent / "data"
+CHROMA_DIR = Path(__file__).parent / "chroma_db"
 NOT_FOUND = "The available information is insufficient to answer this question."
 
-PROMPT = ChatPromptTemplate.from_template(
-    """Answer the question using only the context below.
-If the context does not contain the answer, reply exactly: {not_found}
-After your answer, on a new line, write "Sources:" followed by the file names and page numbers you used.
-Do not write sources if you could not answer.
-
-Context:
+PROMPT = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            """You are a strict document Q&A assistant.
+Answer the user's question using ONLY facts explicitly stated in the provided Context.
+Do NOT use prior knowledge, outside facts, or assumptions—even if a term from the question appears briefly in the Context without being defined or explained.
+If the Context does not contain enough information to answer the question, reply exactly: {not_found}
+Otherwise, write a clear answer and, on a new line at the end, write "Sources:" followed by the file names and page numbers you used. Do not write sources if you replied with the not-found message.""",
+        ),
+        (
+            "human",
+            """Context:
 {context}
 
-Question: {question}"""
+Question: {question}""",
+        ),
+    ]
 )
 
 
@@ -60,18 +69,32 @@ def split_documents(documents):
     return splitter.split_documents(documents)
 
 
-# 3 and 4. Create embeddings and store them in Chroma (in memory)
+def _collection_name(chunks, embed_model):
+    hasher = hashlib.sha256(embed_model.encode("utf-8"))
+    for chunk in chunks:
+        hasher.update(chunk.metadata["source"].encode("utf-8"))
+        hasher.update(str(chunk.metadata["page"]).encode("utf-8"))
+        hasher.update(chunk.page_content.encode("utf-8"))
+    return f"docs-{hasher.hexdigest()[:12]}"
+
+
+# 3 and 4. Create embeddings and store them in Chroma (persisted on disk)
 def build_store(documents):
     chunks = split_documents(documents)
     if not chunks:
         raise ValueError("No text found in the documents.")
     embed_model = os.getenv("EMBED_MODEL") or EMBED_MODEL
-    return Chroma.from_documents(
-        chunks,
-        GoogleGenerativeAIEmbeddings(model=embed_model),
-        collection_name=f"docs-{uuid.uuid4().hex}",  # keeps each index separate
+    store = Chroma(
+        collection_name=_collection_name(chunks, embed_model),
+        persist_directory=str(CHROMA_DIR),
+        embedding_function=GoogleGenerativeAIEmbeddings(model=embed_model),
         collection_metadata={"hnsw:space": "cosine"},
     )
+    if store._collection.count() != len(chunks):
+        if store._collection.count() > 0:
+            store.reset_collection()
+        store.add_documents(chunks)
+    return store
 
 
 # 5. Find the closest chunks
@@ -94,6 +117,10 @@ def answer(store, question):
         f"[Source: {r['source']}, page {r['page']}]\n{r['text']}" for r in results
     )
     chat_model = os.getenv("CHAT_MODEL") or CHAT_MODEL
-    chain = PROMPT | ChatGroq(model=chat_model, timeout=30, max_retries=2) | StrOutputParser()
+    chain = (
+        PROMPT
+        | ChatGroq(model=chat_model, temperature=0, timeout=30, max_retries=2)
+        | StrOutputParser()
+    )
     reply = chain.invoke({"context": context, "question": question, "not_found": NOT_FOUND})
     return reply.strip(), results

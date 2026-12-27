@@ -2,7 +2,7 @@ import os
 from dotenv import load_dotenv
 import streamlit as st
 
-import rag
+import rag_improved as rag
 
 load_dotenv(override=True)
 
@@ -57,8 +57,15 @@ if question := st.chat_input("Ask a question about the documents"):
     history.append({"role": "user", "content": question})
     show(history[-1])
     try:
+        chat_pairs = [
+            (history[i]["content"], history[i + 1]["content"])
+            for i in range(len(history) - 2)
+            if history[i]["role"] == "user"
+            and history[i + 1]["role"] == "assistant"
+            and "results" in history[i + 1]
+        ]
         with st.spinner("Thinking..."):
-            reply, results = rag.answer(get_store(files), question)
+            reply, results = rag.answer(get_store(files), question, history=chat_pairs)
         history.append({"role": "assistant", "content": reply, "results": results})
     except Exception as error:
         history.append({"role": "assistant", "content": f"Something went wrong: {error}"})
