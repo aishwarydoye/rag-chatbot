@@ -9,7 +9,7 @@ load_dotenv(override=True)
 st.set_page_config(page_title="AI/ML Document Chatbot")
 st.title("AI/ML Document Chatbot")
 
-# On Streamlit Community Cloud the keys are stored in "Secrets"
+# Read keys from environment variables (e.g., .env or Render), falling back to Streamlit Secrets if present
 for key in ("GROQ_API_KEY", "GEMINI_API_KEY"):
     if not os.getenv(key):
         try:
